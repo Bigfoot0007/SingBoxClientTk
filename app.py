@@ -548,6 +548,7 @@ class App:
         # Context menu
         self.context_menu = tk.Menu(self.root, tearoff=0)
         self.context_menu.add_command(label="编辑节点", command=self._edit_node)
+        self.context_menu.add_command(label="复制到剪贴板", command=self._copy_node_link)
         self.context_menu.add_separator()
         self.context_menu.add_command(label="删除节点", command=self._delete_node, foreground="red")
         self.context_menu.add_separator()
@@ -775,6 +776,56 @@ class App:
             self._save_nodes()
             self._refresh_nodes()
 
+    def _copy_node_link(self):
+        """Copy the selected node as a vless:// link (same format 导入 accepts)."""
+        selection = self.node_tree.selection()
+        if not selection:
+            return
+        node_id = selection[0]
+        node = next((n for n in self.nodes if n.get("id") == node_id), None)
+        if not node:
+            return
+        if node.get("type") != "vless":
+            self._show_notice(f"暂不支持复制 {node.get('type')} 类型节点", 5000)
+            return
+        url = self._node_to_vless_url(node)
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(url)
+        except Exception as e:
+            self._show_notice(f"复制失败: {e}", 5000)
+            return
+        self._show_notice(f"已复制 {node.get('name', '')} 的 vless:// 链接,可直接粘贴到 导入", 8000)
+
+    def _node_to_vless_url(self, node) -> str:
+        """Serialize a node dict back to a vless:// URL (inverse of _parse_vless_url)."""
+        from urllib.parse import urlencode, quote
+        params = [("encryption", node.get("encryption") or "none")]
+        reality = node.get("reality") or {}
+        if reality.get("public_key"):
+            params.append(("security", "reality"))
+            if node.get("sni"):
+                params.append(("sni", node["sni"]))
+            if node.get("flow"):
+                params.append(("flow", node["flow"]))
+            params.append(("pbk", reality["public_key"]))
+            if reality.get("short_id"):
+                params.append(("sid", reality["short_id"]))
+        elif node.get("sni"):
+            params.append(("security", "tls"))
+            params.append(("sni", node["sni"]))
+        transport = node.get("transport") or "tcp"
+        params.append(("type", transport))
+        if transport != "tcp":
+            if node.get("host"):
+                params.append(("host", node["host"]))
+            if node.get("path"):
+                params.append(("path", node["path"]))
+        uuid = quote(node.get("uuid", ""), safe="")
+        name = node.get("name") or f"{node.get('server', '')}:{node.get('port', '')}"
+        return (f"vless://{uuid}@{node.get('server', '')}:{node.get('port', 443)}"
+                f"?{urlencode(params)}#{quote(name)}")
+
     def _delete_node(self):
         """Delete selected node."""
         selection = self.node_tree.selection()
@@ -998,7 +1049,7 @@ class App:
     def _parse_vless_url(self, url: str) -> dict | None:
         """Parse a single vless:// URL."""
         try:
-            from urllib.parse import urlparse, parse_qs
+            from urllib.parse import urlparse, parse_qs, unquote
             parsed = urlparse(url)
             params = parse_qs(parsed.query)
             query = {k: v[0] for k, v in params.items()}
@@ -1006,10 +1057,12 @@ class App:
             # Get server and port
             hostname = parsed.hostname or ""
             port = int(parsed.port or 443)
-            user = parsed.username or ""  # This is the UUID
+            user = unquote(parsed.username or "")  # This is the UUID
             # The user part before @ is the UUID
 
-            name = parsed.fragment or f"{hostname}:{port}"
+            # Other tools percent-encode the #name fragment — urlparse does NOT
+            # decode it, so a Chinese node name would import as %E6%B5%8B... garbage.
+            name = unquote(parsed.fragment) or f"{hostname}:{port}"
 
             reality = {}
             if query.get("pbk"):
