@@ -620,6 +620,27 @@ class App:
         """Generate a simple unique ID for a node."""
         return f"{node.get('type', 'unknown')}_{node.get('server', '')}_{node.get('port', '')}"
 
+    def _unique_id(self, node):
+        """_gen_id ignores uuid/reality, so two genuinely different nodes on the
+        same server:port collide — treeview iids must stay unique."""
+        base = node_id = self._gen_id(node)
+        n = 2
+        while any(x.get("id") == node_id for x in self.nodes):
+            node_id = f"{base}_{n}"
+            n += 1
+        return node_id
+
+    def _node_identity(self, node):
+        """Connection identity for duplicate detection. Excludes the display
+        name — re-pasting the same link under a new name is still the same node."""
+        reality = node.get("reality") or {}
+        return (
+            node.get("type", ""), node.get("server", ""), node.get("port", ""),
+            node.get("uuid", ""), node.get("flow") or "", node.get("sni") or "",
+            reality.get("public_key", ""), reality.get("short_id", ""),
+            node.get("transport") or "", node.get("path") or "",
+        )
+
     def _get_config_path(self, name):
         """Get the path to the app config directory."""
         if sys.platform == "darwin":
@@ -754,7 +775,10 @@ class App:
         self.root.wait_window(dlg.dialog)
         if dlg.result:
             node = dlg.result
-            node["id"] = self._gen_id(node)
+            if any(self._node_identity(n) == self._node_identity(node) for n in self.nodes):
+                self._show_notice("该节点已存在,未添加")
+                return
+            node["id"] = self._unique_id(node)
             self.nodes.append(node)
             self.selected_node_id = node["id"]
             self._save_nodes()
@@ -1020,15 +1044,32 @@ class App:
             if not imported:
                 messagebox.showwarning("提示", "未解析到有效节点")
                 return
+            seen = {self._node_identity(n) for n in self.nodes}
+            added = dup = 0
             for node in imported:
-                node["id"] = self._gen_id(node)
+                key = self._node_identity(node)
+                if key in seen:   # identical node already present: skip, never overwrite
+                    dup += 1
+                    continue
+                seen.add(key)     # also dedups repeats inside this paste
+                node["id"] = self._unique_id(node)
                 self.nodes.append(node)
-            if not self.selected_node_id:
-                self.selected_node_id = self.nodes[0]["id"]
-            self._save_nodes()
-            self._refresh_nodes()
-            messagebox.showinfo("成功", f"已导入 {len(imported)} 个节点")
-            dialog.destroy()
+                added += 1
+            if added:
+                if not self.selected_node_id:
+                    self.selected_node_id = self.nodes[0]["id"]
+                self._save_nodes()
+                self._refresh_nodes()
+            if added and dup:
+                messagebox.showinfo("成功", f"已导入 {added} 个节点,{dup} 个已存在(跳过,未覆盖)")
+                dialog.destroy()
+            elif added:
+                messagebox.showinfo("成功", f"已导入 {added} 个节点")
+                dialog.destroy()
+            elif len(imported) == 1:
+                messagebox.showwarning("提示", "该节点已存在,未重复导入")
+            else:
+                messagebox.showwarning("提示", f"解析到的 {dup} 个节点均已存在,未导入(未覆盖)")
 
         ttk.Button(dialog, text="导入", command=do_import).pack(pady=10)
         ttk.Button(dialog, text="取消", command=dialog.destroy).pack()
