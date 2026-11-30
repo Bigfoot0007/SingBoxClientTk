@@ -9,6 +9,11 @@ test, probes HTTPS through it, then classifies failures from the log:
 - probe succeeded                        -> healthy        (reports latency)
 - anything else                          -> error          (raw log tail)
 
+The reported "latency" is the local->server connection time — best of 3
+timed TCP handshakes to node host:port — NOT the cold full-HTTPS probe
+(whose cost chains TCP + Reality + in-tunnel TLS + probe TLS + GET and
+doubles on cascades; keep its duration in steps for diagnosis only).
+
 Safe to run while connected: uses its own process, config and port.
 """
 import os
@@ -35,15 +40,24 @@ class NodeDiagnostics:
         except (TypeError, ValueError):
             return {"verdict": "error", "detail": "端口无效", "steps": steps}
 
-        # 1) TCP reachability
-        try:
-            with socket.create_connection((host, port), timeout=5):
-                steps.append(f"TCP {host}:{port} 可达")
-        except OSError as e:
-            steps.append(f"TCP {host}:{port} 不可达: {e}")
-            return {"verdict": "offline",
-                    "detail": "节点离线(端口不通)。服务器可能已下线,或 IP/端口已变更。",
-                    "steps": steps}
+        # 1) TCP reachability + connection latency (best of 3 handshakes)
+        conn_latency = None
+        for _ in range(3):
+            t0 = time.perf_counter()
+            try:
+                with socket.create_connection((host, port), timeout=5):
+                    pass
+            except OSError as e:
+                if conn_latency is None:
+                    steps.append(f"TCP {host}:{port} 不可达: {e}")
+                    return {"verdict": "offline",
+                            "detail": "节点离线(端口不通)。服务器可能已下线,或 IP/端口已变更。",
+                            "steps": steps}
+                break
+            rtt = time.perf_counter() - t0
+            conn_latency = rtt if conn_latency is None else min(conn_latency, rtt)
+        steps.append(f"TCP {host}:{port} 可达, "
+                     f"连接延迟 {conn_latency * 1000:.0f} ms")
 
         # 2) isolated sing-box + HTTPS probe through it
         gen = ConfigGenerator()
@@ -73,12 +87,12 @@ class NodeDiagnostics:
             try:
                 resp = opener.open("https://www.google.com/generate_204",
                                    timeout=12)
-                latency = time.time() - t0
+                probe_t = time.time() - t0
                 steps.append(f"HTTPS 探测成功 "
-                             f"(HTTP {resp.getcode()}, {latency:.1f}s)")
+                             f"(HTTP {resp.getcode()}, 全链路 {probe_t:.1f}s)")
                 return {"verdict": "healthy",
                         "detail": "节点健康:Reality 握手与转发正常。",
-                        "steps": steps, "latency": latency}
+                        "steps": steps, "latency": conn_latency}
             except Exception as e:
                 steps.append(f"HTTPS 探测失败: {e}")
         finally:
