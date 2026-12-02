@@ -1,0 +1,275 @@
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>install.sh 部署手册</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* ── design plan ──────────────────────────────────────────────
+   主题: 终端旁的手册 — 纸面正文 + 常驻深色终端块
+   布局: 左侧粘性目录 + 单栏正文(约68ch), 窄屏目录折叠为顶部横向条
+   ──────────────────────────────────────────────────────────── */
+:root{
+  --bg:#f7f8f5; --fg:#1c2420; --muted:#5e6b64; --line:#dde3dd;
+  --accent:#0d7a52; --accent-soft:#e2efe8; --band:#101a15;
+  --code-bg:#101a15; --code-fg:#dce8e0; --code-dim:#7fa58f;
+  --warn-bg:#faf3e0; --warn-fg:#7a5b16; --warn-line:#e6d6ac;
+  --sans:"Noto Sans SC","PingFang SC",system-ui,sans-serif;
+  --disp:"Space Grotesk","Noto Sans SC",system-ui,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#151a17; --fg:#e4eae5; --muted:#96a39b; --line:#2b332d;
+    --accent:#54c28d; --accent-soft:#1c2b23; --band:#0d120f;
+    --code-bg:#0d120f; --code-fg:#d8e5dc; --code-dim:#6f937f;
+    --warn-bg:#2a2415; --warn-fg:#d8bd6a; --warn-line:#4a3f22;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#151a17; --fg:#e4eae5; --muted:#96a39b; --line:#2b332d;
+  --accent:#54c28d; --accent-soft:#1c2b23; --band:#0d120f;
+  --code-bg:#0d120f; --code-fg:#d8e5dc; --code-dim:#6f937f;
+  --warn-bg:#2a2415; --warn-fg:#d8bd6a; --warn-line:#4a3f22;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+body{
+  background:var(--bg); color:var(--fg); font-family:var(--sans);
+  font-size:15.5px; line-height:1.75; margin:0;
+  padding-left:max(16px,env(safe-area-inset-left,0px));
+  padding-right:max(16px,env(safe-area-inset-right,0px));
+}
+.wrap{max-width:1080px;margin:0 auto;padding-block:0 96px}
+/* header band — 终端窗口 */
+.hero{background:var(--band);color:#e8f2ec;margin-block:0 40px;padding-block:44px 36px}
+.hero .inner{max-width:1080px;margin:0 auto}
+.hero .eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--code-dim);margin:0 0 10px}
+.hero h1{font-family:var(--disp);font-weight:700;font-size:clamp(26px,4.5vw,40px);margin:0 0 10px;letter-spacing:.01em;color:#f2f7f2}
+.hero p{margin:0 0 22px;color:#b8c9bf;max-width:64ch}
+.hero .term{font-family:var(--mono);font-size:13.5px;background:#0a0f0c;border:1px solid #223029;border-radius:8px;padding:14px 16px;color:#dce8e0;overflow-x:auto}
+.hero .term .p{color:#54c28d}
+.hero .term .c{color:#6f937f}
+.meta-row{display:flex;flex-wrap:wrap;gap:10px 18px;margin-top:18px;font-family:var(--mono);font-size:12px;color:#9fb4a6}
+.meta-row b{color:#dce8e0;font-weight:600}
+/* layout */
+.cols{display:grid;grid-template-columns:200px minmax(0,1fr);gap:48px}
+@media (max-width:900px){.cols{grid-template-columns:1fr;gap:0}}
+nav{position:sticky;top:16px;align-self:start;font-size:13.5px}
+@media (max-width:900px){
+  nav{position:static;display:flex;gap:8px;overflow-x:auto;padding-block:14px 20px;-webkit-overflow-scrolling:touch}
+  nav a{white-space:nowrap;border:1px solid var(--line)!important;border-radius:99px;padding:4px 12px!important}
+  nav .nav-title{display:none}
+}
+nav .nav-title{font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:0 0 10px}
+nav a{display:block;color:var(--muted);text-decoration:none;padding:5px 0 5px 14px;border-left:2px solid var(--line)}
+nav a:hover{color:var(--fg)}
+nav a.on{color:var(--accent);border-left-color:var(--accent);font-weight:500}
+main{min-width:0;max-width:74ch}
+h2{font-family:var(--disp);font-size:23px;font-weight:600;margin:56px 0 6px;text-wrap:balance;letter-spacing:.01em}
+h2 .no{font-family:var(--mono);font-size:13px;color:var(--accent);margin-right:10px;font-weight:400}
+h3{font-size:16.5px;font-weight:700;margin:30px 0 4px}
+h2:first-of-type{margin-top:0}
+p{margin:10px 0}
+.lead{color:var(--muted);margin:0 0 8px}
+a{color:var(--accent)}
+/* code */
+pre{position:relative;background:var(--code-bg);color:var(--code-fg);font-family:var(--mono);font-size:13px;line-height:1.7;border-radius:8px;padding:14px 84px 14px 16px;overflow-x:auto;margin:14px 0}
+pre .d{color:var(--code-dim)}
+code{font-family:var(--mono);font-size:.88em;background:var(--accent-soft);color:var(--fg);border-radius:4px;padding:1px 5px}
+pre code{background:none;padding:0;font-size:inherit}
+.copy{position:absolute;top:8px;right:8px;font-family:var(--mono);font-size:11px;color:#9fb4a6;background:#1b2620;border:1px solid #2c3b32;border-radius:6px;padding:4px 10px;cursor:pointer}
+.copy:hover{color:#e8f2ec}
+.copy:focus-visible,nav a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* tables */
+table{width:100%;border-collapse:collapse;font-size:14px;margin:14px 0}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top;min-width:0}
+th{font-family:var(--mono);font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);font-weight:500}
+td code{white-space:nowrap}
+tr code + code{margin-left:4px}
+/* callouts */
+.note{border-left:3px solid var(--accent);background:var(--accent-soft);border-radius:0 8px 8px 0;padding:10px 16px;margin:16px 0}
+.warnbox{border-left:3px solid var(--warn-fg);background:var(--warn-bg);color:var(--warn-fg);border-radius:0 8px 8px 0;padding:10px 16px;margin:16px 0}
+.warnbox code{background:rgba(0,0,0,.12);color:inherit}
+/* kbd-ish chips */
+.k{font-family:var(--mono);font-size:12.5px;border:1px solid var(--line);border-radius:6px;padding:2px 8px;background:var(--accent-soft);white-space:nowrap}
+/* qa flow */
+pre.mermaid{background:var(--code-bg);padding:18px 16px}
+footer{margin-top:72px;padding-top:18px;border-top:1px solid var(--line);font-family:var(--mono);font-size:12px;color:var(--muted)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+
+<div class="hero">
+  <div class="inner">
+    <p class="eyebrow">Sing-Box · VLESS + Reality · 一键部署</p>
+    <h1>install.sh 部署手册</h1>
+    <p>一个自包含的 bash 脚本：内置 sing-box v1.14.4 的 linux-amd64 二进制，在干净的 x86_64 Linux 服务器上交互问答式部署 VLESS+Reality 节点，装完直接给出可粘贴导入的 <code style="background:rgba(255,255,255,.12);color:#dce8e0">vless://…</code> 链接。</p>
+    <div class="term"><span class="p">$</span> scp install.sh user@vps:/tmp/ <span class="c">&amp;&amp;</span> ssh user@vps<br><span class="p">$</span> sudo bash /tmp/install.sh <span class="c">   # 逐项问答, 回车 = 接受默认值</span></div>
+    <div class="meta-row">
+      <span>引擎版本 <b>1.14.4</b>（内嵌, sha256 自校验）</span>
+      <span>体积 <b>≈40 MB</b></span>
+      <span>架构 <b>x86_64 only</b></span>
+      <span>依赖 <b>bash · tar · systemd · curl</b></span>
+    </div>
+  </div>
+</div>
+
+<div class="wrap cols">
+<nav id="toc" aria-label="目录">
+  <p class="nav-title">目录</p>
+  <a href="#quick">速查</a>
+  <a href="#req">环境要求</a>
+  <a href="#qa">交互安装</a>
+  <a href="#relay">级联中继</a>
+  <a href="#auto">非交互自动化</a>
+  <a href="#again">重复执行</a>
+  <a href="#uninstall">一键卸载</a>
+  <a href="#ops">装后运维</a>
+  <a href="#faq">常见问题</a>
+</nav>
+
+<main>
+<h2 id="quick"><span class="no">01</span>速查</h2>
+<pre><code><span class="d"># 安装(问答式, 全程回车即完成)</span>
+sudo bash install.sh
+
+<span class="d"># 已装过再跑一次 → 显示当前配置/状态, 重新打印导入链接, 不改任何文件</span>
+sudo bash install.sh
+
+<span class="d"># 卸载(sing-box 服务 + /opt/sing-box 连同密钥全部删除)</span>
+sudo bash install.sh uninstall</code></pre>
+<p>没有配置文件需要预先准备：问答结束前脚本不落地任何文件，参数全有默认值，默认值全部随机或自动探测。</p>
+
+<h2 id="req"><span class="no">02</span>环境要求</h2>
+<table>
+  <tr><th>检查项</th><th>要求</th><th>不满足时</th></tr>
+  <tr><td>权限</td><td>root（<code>sudo</code>）</td><td>直接退出 <code>请用 root 运行</code></td></tr>
+  <tr><td>架构</td><td>x86_64（linux-amd64）</td><td>退出 <code>本脚本仅支持 x86_64</code>，ARM 见 <a href="#faq">FAQ</a></td></tr>
+  <tr><td>初始化系统</td><td>systemd</td><td>服务无法注册（Debian/Ubuntu/CentOS 8+/Rocky 均可）</td></tr>
+  <tr><td>命令</td><td><code>tar</code>、<code>curl</code>、<code>ss</code></td><td>缺 tar 直接退出；缺 curl 只是伪装站探测退到默认站</td></tr>
+  <tr><td>网络</td><td>可选</td><td>二进制已内嵌，装机本身不下载任何东西；出网只影响伪装站探测与导入链接的公网 IP 探测</td></tr>
+  <tr><td>云安全组</td><td>放行所选监听端口</td><td>节点装好但客户端连不上 —— 这是最常见的"装完不通"</td></tr>
+</table>
+
+<h2 id="qa"><span class="no">03</span>交互安装</h2>
+<p class="lead">五个问题，每个都是「回车 = 接受方括号里的默认值」。默认值不是占位符，而是脚本当场生成/探测出来的可用值。</p>
+<table>
+  <tr><th>问题</th><th>默认值怎么来的</th><th>注意</th></tr>
+  <tr><td>监听端口</td><td>随机 15000–39999</td><td>已占用会报错退出，换号重跑；记得去云安全组放行</td></tr>
+  <tr><td>用户 UUID</td><td><code>/proc/sys/kernel/random/uuid</code></td><td>客户端连接凭证，改随机没问题</td></tr>
+  <tr><td>short_id</td><td>随机 8 字节 hex（16 位）</td><td>Reality 协议字段，无需手填</td></tr>
+  <tr><td>Reality 伪装目标站</td><td>现场探测 4 个候选站，取本机 TLS 握手最快者</td><td>候选：www.microsoft.com · s0.awsstatic.com · www.cloudflare.com · www.amazon.com。别手填 TLS 响应不稳定的站（如 www.bing.com）</td></tr>
+  <tr><td>节点角色</td><td><span class="k">1</span> 纯服务端</td><td>选 <span class="k">2</span> 进入中继问答，见下一节</td></tr>
+</table>
+<p>Reality 公私钥对由 <code>sing-box generate reality-keypair</code> 现场生成，私钥只写入 <code>/opt/sing-box/config.json</code>（权限 600），公开部分进入导入链接。</p>
+<h3>装机自检（自动）</h3>
+<p>启动后脚本会在本机跑一次「客户端 → 本机端口」的环回 Reality 握手（借用 18899 混合端口，测完即删）。握手失败会自动更换候选伪装站重试，最终结果标注在结尾的「自检」一行：</p>
+<table>
+  <tr><th>自检显示</th><th>含义</th></tr>
+  <tr><td><code>OK</code></td><td>Reality 握手验证通过，节点可用</td></tr>
+  <tr><td><code>OK(已换站 …)</code></td><td>默认伪装站对本机不稳，已自动换成通过的站</td></tr>
+  <tr><td><code>失败 — 节点可能无法握手…</code></td><td>所有候选站均未通过：uninstall 后换一个伪装站重装</td></tr>
+</table>
+<h3>导入链接</h3>
+<p>结尾打印 <code>vless://uuid@公网IP:端口?…sni=&lt;伪装站&gt;&amp;pbk=&lt;公钥&gt;&amp;sid=&lt;short_id&gt;#&lt;主机名&gt;</code>，直接粘贴进 SingBoxClientTk 的 📋 导入 即可。公网 IP 依次从 4 个外部服务探测（自动剔除内网地址）；本机没有公网 IP 的机器会给出内网地址并带警告 —— 用 <code>PUBLIC_IP=x.x.x.x</code> 重跑（见 <a href="#auto">非交互自动化</a>），或把链接里的 IP 手动换成控制台上的公网地址。</p>
+
+<h2 id="relay"><span class="no">04</span>级联中继</h2>
+<p>角色选 <span class="k">2</span> 时，脚本把本机配成「接一个上游 VLESS 节点」的中继：入口不变（客户端照样连本机），出口转发到上游。</p>
+<h3>上游只接受一条 vless:// 链接</h3>
+<p>粘贴一整条 <code>vless://…</code> 链接即可，脚本解析并校验，不合格会说明原因并要求重贴：</p>
+<table>
+  <tr><th>校验</th><th>拒绝时的提示</th></tr>
+  <tr><td>必须以 <code>vless://</code> 开头、含 <code>?参数</code>、含 <code>主机:端口</code></td><td><code>链接缺少 ?参数 部分</code> 等</td></tr>
+  <tr><td>必须有 uuid、pbk、sni</td><td><code>链接缺少必要字段 (uuid / host:port / pbk)</code></td></tr>
+  <tr><td><code>security</code> 必须是 <code>reality</code></td><td><code>security=… 不支持 — 仅接受 security=reality</code></td></tr>
+  <tr><td><code>type</code> 必须是 <code>tcp</code>（可省略）</td><td><code>type=ws 不支持 — 仅接受裸 tcp 传输</code></td></tr>
+  <tr><td><code>flow</code> 缺省补 <code>xtls-rprx-vision</code>；<code>pbk|public_key</code>、<code>sid|short_id</code>、<code>sni|peer|server_name</code> 别名都认</td><td>—</td></tr>
+</table>
+<p>解析成功后脚本立刻对本机→上游做一次 TCP 连通预检：不通会黄字警告（不中断安装），多数是上游地址/防火墙问题。</p>
+
+<h2 id="auto"><span class="no">05</span>非交互自动化</h2>
+<p>管道/CI 里没有终端时，脚本自动以全默认值安装，并在开头声明 <code>非终端环境: 全部参数使用默认值</code>。要精确指定参数，把变量写在 <code>sudo</code> <b>之后</b>（写在 sudo 之前会被 sudo 的环境重置吃掉）：</p>
+<pre><code><span class="d"># 指定公网IP + 端口, 纯服务端</span>
+sudo PUBLIC_IP=203.0.113.7 PORT=24567 bash install.sh
+
+<span class="d"># 一条命令装中继: 上游直接给 vless 链接</span>
+sudo ROLE=2 UP_LINK='vless://uuid@1.2.3.4:443?security=reality&type=tcp&sni=…&pbk=…&sid=…#tag' bash install.sh</code></pre>
+<table>
+  <tr><th>变量</th><th>作用</th></tr>
+  <tr><td><code>PORT</code> / <code>UUID</code> / <code>SID</code> / <code>DEST</code></td><td>跳过对应问题，直接用该值</td></tr>
+  <tr><td><code>ROLE</code></td><td><code>1</code> 纯服务端（默认），<code>2</code> 级联中继</td></tr>
+  <tr><td><code>UP_LINK</code></td><td>中继上游的完整 vless:// 链接（非交互模式必须用它传上游）</td></tr>
+  <tr><td><code>PUBLIC_IP</code></td><td>强制导入链接使用的对外地址（本机无公网 IP 时用）</td></tr>
+</table>
+<div class="note">通过 ssh 远程一键装：<code>ssh root@vps 'bash -s' &lt; install.sh</code> 也是合法的 —— stdin 非终端 → 全默认值。但中继角色在非交互下没有 UP_LINK 会直接报错退出（必填参数没有兜底）。</div>
+
+<h2 id="again"><span class="no">06</span>重复执行 = 查询</h2>
+<p>检测到已部署（二进制 + 配置 + 参数档案三件齐全）时，脚本<b>不改任何文件</b>，直接罗列：</p>
+<pre><code>角色 · 版本 · 运行状态 · 监听端口 · uuid/short_id · 伪装站 · (中继的上游) · 文件路径
++ 重新打印导入链接
+→ 如需重新安装, 请先执行: sudo bash install.sh uninstall</code></pre>
+<p>忘了端口、链接丢了、想确认服务活着 —— 再跑一遍脚本就行。</p>
+
+<h2 id="uninstall"><span class="no">07</span>一键卸载</h2>
+<pre><code>sudo bash install.sh uninstall</code></pre>
+<p>做三件事：停止并禁用 <code>sing-box.service</code>；删除 <code>/opt/sing-box</code>（含二进制、配置与全部密钥）和 systemd 单元；重载 systemd。之后重跑 install.sh 即全新安装、全部参数重新随机。</p>
+
+<h2 id="ops"><span class="no">08</span>装后运维</h2>
+<table>
+  <tr><th>文件</th><th>内容</th></tr>
+  <tr><td><code>/opt/sing-box/sing-box</code></td><td>引擎二进制（1.14.4）</td></tr>
+  <tr><td><code>/opt/sing-box/config.json</code></td><td>节点配置，含 Reality 私钥，权限 600</td></tr>
+  <tr><td><code>/opt/sing-box/client.env</code></td><td>参数档案（role/port/uuid/pbk/sid/dest/上游），重跑查询与换机迁移用，权限 600</td></tr>
+  <tr><td><code>/opt/sing-box/singbox.log</code></td><td>运行日志</td></tr>
+  <tr><td><code>/etc/systemd/system/sing-box.service</code></td><td>开机自启，崩溃 5s 自愈；带 NoNewPrivileges / ProtectSystem=strict 加固</td></tr>
+</table>
+<pre><code>systemctl status sing-box        <span class="d"># 状态</span>
+systemctl restart sing-box      <span class="d"># 改完配置重启</span>
+journalctl -u sing-box -f       <span class="d"># 实时日志</span>
+/opt/sing-box/sing-box check -c /opt/sing-box/config.json  <span class="d"># 改配置后先校验</span>
+ss -tlnp | grep :&lt;端口&gt;          <span class="d"># 确认监听</span></code></pre>
+<div class="note">要改端口/UUID/伪装站：直接编辑 <code>config.json</code>（改后先 <code>check</code> 再 restart），然后重跑 <code>install.sh</code> 重新打印导入链接（链接字段来自 client.env，记得同步改那里的 PBK/SID/DEST），或干脆 uninstall 重装。</div>
+
+<h2 id="faq"><span class="no">09</span>常见问题</h2>
+<h3>客户端一直离线 / 超时</h3>
+<p>按顺序查：① 云安全组/防火墙是否放行了监听端口（脚本结尾那行「← 云安全组/防火墙需放行!」就是提醒这个）；② 服务器上 <code>ss -tlnp</code> 是否在听；③ <code>journalctl -u sing-box -f</code> 有没有收到连接。</p>
+<h3>客户端报 <code>reality verification failed</code></h3>
+<p>握手到不了服务端或参数不对：检查链接里的 pbk/sid/sni 与服务端 config 是否一致、伪装站是否被墙后 TLS 行为突变。服务端日志里出现 <code>REALITY: processed invalid connection</code> 反而通常不是这条 —— 那是连接已被拼接到伪装目标之后才失败（目标站问题或客户端没发 Reality 握手）。</p>
+<h3>连接端(客户端)连不上这个节点</h3>
+<p>sing-box 1.12+ 要求客户端出站的 <code>tls.reality</code> 里也有 <code>"enabled": true</code>；手写的客户端配置漏掉它，服务端会把它当普通 TLS。SingBoxClientTk / v2rayN 等正规客户端都自带。</p>
+<h3><code>Exec format error</code>（ARM 机器）</h3>
+<p>内嵌二进制是 linux-amd64，跑不了 aarch64。ARM 机器去 GitHub release 下载 <code>sing-box-1.14.4-linux-arm64.tar.gz</code> 手工部署，配置文件可照抄脚本生成的结构。</p>
+<h3>导入链接里是内网 IP</h3>
+<p>本机没绑定公网 IP（NAT/负载均衡型 VPS 常见）。已装状态下重跑查询分支也认这个变量，会带正确 IP 重新打印链接：</p>
+<pre><code>sudo PUBLIC_IP=公网IP bash install.sh   <span class="d"># 不改文件, 只是链接里的地址换成它</span></code></pre>
+<p>或者直接把打印出的链接里的 IP 手动替换 —— 除地址外其余字段都对。</p>
+<h3>怎么确认脚本没被动过</h3>
+<p>脚本对内置二进制做 sha256 校验（<code>699a1b51…4968</code>，对应官方 sing-box-1.14.4 linux-amd64 包），损坏会报 <code>内置二进制校验失败</code>。</p>
+
+<footer>install.sh · sing-box 1.14.4 · VLESS + Reality (xtls-rprx-vision) · 生成于 2026-12 · 与 deploy/install.sh 同步维护</footer>
+</main>
+</div>
+
+<script>
+// copy buttons
+document.querySelectorAll("pre").forEach(function(pre){
+  if(pre.classList.contains("mermaid")) return;
+  var b=document.createElement("button");b.className="copy";b.textContent="复制";
+  b.addEventListener("click",function(){
+    var t=pre.innerText;
+    function fb(){var r=document.createRange();r.selectNodeContents(pre);var s=getSelection();s.removeAllRanges();s.addRange(r);}
+    try{navigator.clipboard.writeText(t).then(function(){b.textContent="已复制 ✓";setTimeout(function(){b.textContent="复制"},1500);},fb);}catch(e){fb();}
+  });
+  pre.appendChild(b);
+});
+// toc scrollspy
+var links=[].slice.call(document.querySelectorAll("#toc a"));
+var heads=links.map(function(a){return document.querySelector(a.getAttribute("href"));});
+var spy=new IntersectionObserver(function(es){
+  es.forEach(function(e){
+    if(e.isIntersecting){
+      var i=heads.indexOf(e.target);
+      links.forEach(function(l,j){l.classList.toggle("on",j===i);});
+    }
+  });
+},{rootMargin:"-10% 0px -70% 0px"});
+heads.forEach(function(h){if(h)spy.observe(h);});
+</script>
