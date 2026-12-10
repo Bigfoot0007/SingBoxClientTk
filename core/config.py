@@ -27,6 +27,10 @@ class ConfigGenerator:
         self.routing_mode = self.ROUTING_GEO
         self.manual_domains = []
         self.mixed_port = 7890
+        # True = mixed inbound binds 0.0.0.0 (this machine serves as a proxy
+        # for the whole LAN); False = loopback-only. clash_api stays bound to
+        # 127.0.0.1 regardless — stats must never reach the network.
+        self.lan_listen = False
         # Directory of bundled .srs bootstrap copies (see bundled_bin).
         self.rule_set_dir = ""
 
@@ -47,7 +51,7 @@ class ConfigGenerator:
             "inbounds": [
                 {
                     "type": "mixed",
-                    "listen": "127.0.0.1",
+                    "listen": "0.0.0.0" if self.lan_listen else "127.0.0.1",
                     "listen_port": self.mixed_port,
                     "tag": "mixed-in"
                 }

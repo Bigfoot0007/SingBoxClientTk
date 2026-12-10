@@ -485,8 +485,8 @@ class App:
         self.status_label = ttk.Label(title_frame, text="● 未连接", style="Status.Off.TLabel")
         self.status_label.pack(side="right")
 
-        # Inline notice bar (tooltip-style, closable) — sits between the
-        # title and the node list when shown; no modal dialogs.
+        # Inline notice bar (tooltip-style, closable) — floats over the
+        # node list below the title while shown; no modal dialogs.
         self._notice_frame = None
         self._notice_timer = None
         self._title_frame = title_frame
@@ -544,6 +544,12 @@ class App:
         for var in (self.sys_proxy_var, self.sys_proc_var, self.sys_bin_var):
             ttk.Label(sys_frame, textvariable=var,
                       style="Status.TLabel").pack(anchor="w")
+        # LAN-share addresses — wraps to extra lines when several
+        # interfaces serve the proxy
+        self.sys_lan_var = tk.StringVar(value="")
+        ttk.Label(sys_frame, textvariable=self.sys_lan_var,
+                  style="Status.TLabel", wraplength=480,
+                  justify="left").pack(anchor="w")
 
         # Context menu
         self.context_menu = tk.Menu(self.root, tearoff=0)
@@ -562,23 +568,36 @@ class App:
         routing_frame = ttk.LabelFrame(control_frame, text="路由模式", padding=(8, 4))
         routing_frame.pack(fill="x", pady=(0, 8))
 
+        route_row = ttk.Frame(routing_frame)
+        route_row.pack(fill="x")
+
         self.routing_var = tk.StringVar(value=ConfigGenerator.ROUTING_GEO)
-        ttk.Radiobutton(routing_frame, text="Geosite + GEOIP", variable=self.routing_var,
+        ttk.Radiobutton(route_row, text="Geosite + GEOIP", variable=self.routing_var,
                          value=ConfigGenerator.ROUTING_GEO).pack(side="left", padx=(0, 12))
-        ttk.Radiobutton(routing_frame, text="手动域名", variable=self.routing_var,
+        ttk.Radiobutton(route_row, text="手动域名", variable=self.routing_var,
                          value=ConfigGenerator.ROUTING_MANUAL).pack(side="left", padx=(0, 12))
-        ttk.Radiobutton(routing_frame, text="全局代理", variable=self.routing_var,
+        ttk.Radiobutton(route_row, text="全局代理", variable=self.routing_var,
                          value=ConfigGenerator.ROUTING_ALL).pack(side="left")
 
         # Mixed proxy port — inline, apply & persist on change
-        ttk.Label(routing_frame, text="混合代理端口:").pack(side="left", padx=(16, 4))
+        ttk.Label(route_row, text="混合代理端口:").pack(side="left", padx=(16, 4))
         self.port_var = tk.StringVar(value=str(self.config_gen.mixed_port))
-        port_spin = ttk.Spinbox(routing_frame, from_=1024, to=65535, width=7,
+        port_spin = ttk.Spinbox(route_row, from_=1024, to=65535, width=7,
                                 textvariable=self.port_var)
         port_spin.pack(side="left")
         for seq in ("<<Increment>>", "<<Decrement>>", "<KeyRelease>", "<FocusOut>"):
             port_spin.bind(seq, lambda e: self._on_port_change())
         self._port_apply_timer = None
+
+        # LAN sharing — expose the mixed inbound on 0.0.0.0 so other devices
+        # on the network can use this machine as their proxy. Own row: the
+        # first row is already at the 560 px budget.
+        lan_row = ttk.Frame(routing_frame)
+        lan_row.pack(fill="x", pady=(6, 2))
+        self.lan_var = tk.BooleanVar(value=self.config_gen.lan_listen)
+        ttk.Checkbutton(lan_row, text="局域网共享(允许同网段设备使用此代理)",
+                        variable=self.lan_var,
+                        command=self._on_lan_toggle).pack(side="left")
 
         # Buttons
         btn_frame = ttk.Frame(self.left)
@@ -1315,6 +1334,18 @@ class App:
         self.sys_bin_var.set(f"sing-box: {self.singbox.binary} · "
                              f"v{self.singbox.get_version()}")
 
+        if self.config_gen.lan_listen:
+            addrs = self._lan_addresses()
+            if addrs:
+                self.sys_lan_var.set("局域网共享: " + " · ".join(
+                    f"{ip}:{port}" + (f"({label} · 默认)" if is_def
+                                      else f"({label})")
+                    for label, ip, is_def in addrs))
+            else:
+                self.sys_lan_var.set("局域网共享: 开启 — 未检测到局域网地址")
+        else:
+            self.sys_lan_var.set("局域网共享: 关闭(仅本机)")
+
     # ── traffic chart ─────────────────────────────────────────────────
 
     WINDOW = 900  # seconds
@@ -1438,7 +1469,18 @@ class App:
                          font=("Helvetica", 10, "bold"), cursor="hand2")
         close.pack(side="right", padx=(4, 10))
         close.bind("<Button-1>", lambda e: self._hide_notice())
-        bar.pack(fill="x", padx=15, pady=(0, 6), after=self._title_frame)
+        # OVERLAY via place(), not pack(): a packed bar inserted a flow
+        # band below the title and pushed every widget under it down —
+        # the window height stays put, so the bottom button row got
+        # clipped for the toast's lifetime (and the bar inflated
+        # reqheight, so a _refresh_nodes refit mid-toast grew the window
+        # until the next refit shrank it back). place() contributes to
+        # neither: zero reflow, zero clipping. relwidth=1 + width=-30
+        # keeps the 15 px side margins on any window width.
+        self._title_frame.update_idletasks()  # winfo_y must be computed
+        y = self._title_frame.winfo_y() + self._title_frame.winfo_height() + 6
+        bar.place(x=15, y=y, relwidth=1, width=-30)
+        bar.lift()
         self._notice_frame = bar
         self._notice_timer = self.root.after(duration, self._hide_notice)
 
@@ -1778,9 +1820,138 @@ class App:
         self.config_gen.mixed_port = port
         self._save_settings()
         if self.running:
-            # re-apply live: sing-box + system proxy on the new port
+            # re-apply live: sing-box + system proxy on the new port.
+            # after(100), NOT synchronous: _do_stop's queued
+            # _on_disconnected → clear_proxy would otherwise disable the
+            # system proxy AFTER set_proxy re-enabled it (set_proxy keeps
+            # the old snapshot when the proxy already points at us).
             self._do_stop()
-            self._do_start()
+            self.root.after(100, self._do_start)
+
+    # ── LAN sharing: bind the mixed inbound on 0.0.0.0 ──
+
+    # Interface prefixes that never serve the LAN: loopback, VPN/tunnels,
+    # container & VM virtual adapters. bridge* is deliberately KEPT — on
+    # macOS it is Thunderbolt Bridge / Internet Sharing, both real serving
+    # networks (macOS VMs use vmnet*, which IS filtered).
+    _IFACE_SKIP = ("lo", "utun", "tun", "tap", "ppp", "gif", "stf",
+                   "awdl", "llw", "anpi", "vmnet", "docker", "veth",
+                   "virbr", "br-", "wg")
+    _iface_map = None  # device -> service-name cache (macOS only)
+
+    def _on_lan_toggle(self):
+        """Persist the switch; restart sing-box when live so the new
+        listen address takes effect. Diagnostics always build their own
+        ConfigGenerator (lan_listen=False) — the temp probe instance
+        never leaves loopback."""
+        on = bool(self.lan_var.get())
+        if on == self.config_gen.lan_listen:
+            return
+        self.config_gen.lan_listen = on
+        self._save_settings()
+        if on:
+            addrs = self._lan_addresses()
+            if addrs:
+                _label, ip, _default = addrs[0]
+                hint = (f" · 共 {len(addrs)} 个地址,见系统状态"
+                        if len(addrs) > 1 else "")
+                self._show_notice(
+                    f"局域网共享已开启 — 其他设备可指向 "
+                    f"http://{ip}:{self.config_gen.mixed_port}{hint}")
+            else:
+                self._show_notice("局域网共享已开启 — 未检测到局域网地址")
+        if self.running:
+            # re-apply live: sing-box must rebind the listen address.
+            # after(100) behind _on_disconnected — see _apply_port.
+            self._do_stop()
+            self.root.after(100, self._do_start)
+
+    @staticmethod
+    def _lan_ip() -> str | None:
+        """Primary egress IPv4 (default route). A UDP "connect" to a
+        public address sends no packet; it only makes the OS pick the
+        egress interface. None when there is no network."""
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("8.8.8.8", 80))
+            return s.getsockname()[0]
+        except OSError:
+            return None
+        finally:
+            s.close()
+
+    @classmethod
+    def _iface_friendly(cls) -> dict:
+        """device -> macOS service name ("en0" -> "Wi-Fi"); {} elsewhere.
+        Cached for the app's lifetime — a stale entry merely degrades to
+        the raw device name."""
+        if cls._iface_map is not None:
+            return cls._iface_map
+        cls._iface_map = {}
+        if sys.platform != "darwin":
+            return cls._iface_map
+        try:
+            out = subprocess.run(
+                ["/usr/sbin/networksetup", "-listallhardwareports"],
+                capture_output=True, text=True).stdout
+            port = None
+            for line in out.splitlines():
+                line = line.strip()
+                if line.startswith("Hardware Port:"):
+                    port = line.split(":", 1)[1].strip()
+                elif line.startswith("Device:") and port:
+                    dev = line.split(":", 1)[1].strip()
+                    if dev:
+                        cls._iface_map[dev] = port
+                    port = None
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return cls._iface_map
+
+    @classmethod
+    def _lan_addresses(cls) -> list:
+        """Every IPv4 the 0.0.0.0 bind serves on, as (label, ip,
+        is_default), default-route interface first. A client picks the
+        address of the subnet it sits on — hence a list, never a single
+        "the" IP. Windows has no stdlib interface enumeration → falls
+        back to the default-route IP alone."""
+        default_ip = cls._lan_ip()
+        found = []
+        if sys.platform != "win32":
+            import fcntl
+            import struct
+            # SIOCGIFADDR: BSD folds sizeof(struct ifreq)=32 into the
+            # request number — verified empirically on 15.x; the widely
+            # copied 0xC020691A fails with errno 102. Linux: 0x8915.
+            # Both put the IPv4 at bytes 20..24 of the 32-byte ifreq.
+            req = 0xC0206921 if sys.platform == "darwin" else 0x8915
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                for _idx, name in socket.if_nameindex():
+                    if name.startswith(cls._IFACE_SKIP):
+                        continue
+                    try:
+                        packed = struct.pack("16s16s",
+                                             name.encode()[:15], b"")
+                        res = fcntl.ioctl(s.fileno(), req, packed)
+                        ip = socket.inet_ntoa(res[20:24])
+                    except OSError:
+                        continue  # interface carries no IPv4
+                    if (ip.startswith("127.")
+                            or ip.startswith("169.254.")):
+                        continue  # loopback / link-local never serve
+                    found.append((name, ip))
+            except (OSError, AttributeError):
+                pass
+            finally:
+                s.close()
+        friendly = cls._iface_friendly()
+        entries = [(friendly.get(n, n), ip, ip == default_ip)
+                   for n, ip in found]
+        entries.sort(key=lambda e: (not e[2], e[0]))
+        if not entries and default_ip:
+            entries = [("默认网卡", default_ip, True)]
+        return entries
 
     def _load_settings(self):
         try:
@@ -1794,6 +1965,7 @@ class App:
                 self.config_gen.mixed_port = port
         except (TypeError, ValueError):
             pass
+        self.config_gen.lan_listen = bool(data.get("lan_listen", False))
         # restore last selected node (validated; stale id -> first)
         sel = data.get("selected_node_id")
         if sel and any(n.get("id") == sel for n in self.nodes):
@@ -1806,6 +1978,7 @@ class App:
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w") as f:
                 json.dump({"mixed_port": self.config_gen.mixed_port,
+                           "lan_listen": self.config_gen.lan_listen,
                            "selected_node_id": self.selected_node_id,
                            "was_connected": self._was_connected}, f)
         except OSError:
